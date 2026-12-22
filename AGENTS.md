@@ -7,7 +7,7 @@ It replaces manual shell scripts with:
 - Saved connection profiles (add/edit/delete)
 - One-key connect/disconnect
 - Live status and log streaming
-- Automatic `tun0` creation, routing setup, and cleanup on exit/signal
+- Automatic `tunpilot0` creation, routing setup, and cleanup on exit/signal
 
 ## Target Environment
 - OS: Arch Linux (Omarchy)
@@ -17,7 +17,7 @@ It replaces manual shell scripts with:
 ## Architecture
 - `main.go` — Entry point, loads config, starts Bubble Tea program
 - `internal/config/config.go` — JSON profile storage at `~/.config/tunpilot/config.json` (defaults include an example profile)
-- `internal/tunnel/tunnel.go` — Manages SSH tunnel (`-D` SOCKS5 + `-L` UDPGW forward), `tun0` device, routes (`0.0.0.0/1`, `128.0.0.0/1`, SSH server `/32` bypass), and `badvpn-tun2socks` process lifecycle
+- `internal/tunnel/tunnel.go` — Manages SSH tunnel (`-D` SOCKS5 + `-L` UDPGW forward), `tunpilot0` device, routes (`0.0.0.0/1`, `128.0.0.0/1`, SSH server `/32` bypass), and `badvpn-tun2socks` process lifecycle
 - `internal/tui/model.go` — Bubble Tea TUI model, key handling, and Lip Gloss styling
 
 ## Key Domain Notes
@@ -25,7 +25,7 @@ It replaces manual shell scripts with:
 - SSH must forward both:
   - Dynamic SOCKS5: `-D 127.0.0.1:<socks_port>`
   - Local UDPGW port forward: `-L 127.0.0.1:<udpgw_port>:127.0.0.1:<udpgw_port>`
-- Always exclude the resolved SSH server IP (`/32`) via the original default gateway before adding `0.0.0.0/1` and `128.0.0.0/1` routes, and always clean up routes + `tun0` on disconnect or signal.
+- Always exclude the resolved SSH server IP (`/32`) via the original default gateway before adding `0.0.0.0/1` and `128.0.0.0/1` routes, and always clean up routes + `tunpilot0` on disconnect or signal.
 
 ## Next Steps
 1. Install Go (`sudo pacman -S go`) and run `go mod tidy`.

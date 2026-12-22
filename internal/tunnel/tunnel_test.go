@@ -44,14 +44,14 @@ func TestBuildSSHArgs(t *testing.T) {
 
 func TestBuildTun2SocksArgs(t *testing.T) {
 	p := config.Profile{
-		TunDev:              "tun0",
+		TunDev:              "tunpilot0",
 		TunGW:               "10.0.0.2",
 		SOCKSPort:           1080,
 		UDPGWPort:           7300,
 		UDPGWTransparentDNS: true,
 	}
 	args := BuildTun2SocksArgs(p)
-	for _, want := range []string{"--tundev", "tun0", "--netif-ipaddr", "10.0.0.2", "--socks-server-addr", "127.0.0.1:1080", "--udpgw-remote-server-addr", "127.0.0.1:7300", "--udpgw-transparent-dns"} {
+	for _, want := range []string{"--tundev", "tunpilot0", "--netif-ipaddr", "10.0.0.2", "--socks-server-addr", "127.0.0.1:1080", "--udpgw-remote-server-addr", "127.0.0.1:7300", "--udpgw-transparent-dns"} {
 		if !slices.Contains(args, want) {
 			t.Fatalf("expected tun2socks arg %q in %v", want, args)
 		}

@@ -29,7 +29,7 @@ const (
 	StatusError         Status = "error"
 )
 
-// Manager handles SSH tunnel, tun0 interface, routes, and badvpn-tun2socks.
+// Manager handles SSH tunnel, tunpilot0 interface, routes, and badvpn-tun2socks.
 type Manager struct {
 	mu           sync.Mutex
 	profile      config.Profile
@@ -254,7 +254,7 @@ func waitForTCP(ctx context.Context, addr string, timeout time.Duration, earlyEx
 	}
 }
 
-// Connect starts SSH, configures tun0 and routes, and launches badvpn-tun2socks.
+// Connect starts SSH, configures tunpilot0 and routes, and launches badvpn-tun2socks.
 func (m *Manager) Connect(ctx context.Context, p config.Profile) error {
 	if err := p.Validate(); err != nil {
 		m.setStatus(StatusError, err)
@@ -508,7 +508,7 @@ func (m *Manager) cleanup() error {
 	return nil
 }
 
-// Disconnect stops badvpn-tun2socks and ssh, then removes routes and tun0.
+// Disconnect stops badvpn-tun2socks and ssh, then removes routes and tunpilot0.
 func (m *Manager) Disconnect() error {
 	m.mu.Lock()
 	if m.status == StatusDisconnected && m.sshCmd == nil && m.tun2Cmd == nil && !m.tunCreated && len(m.routesAdded) == 0 {

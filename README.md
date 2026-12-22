@@ -5,7 +5,7 @@ A lightweight Go TUI for managing SSH-Direct + `badvpn-tun2socks` full-network V
 ## Features
 - Saved connection profiles at `~/.config/tunpilot/config.json` (add, edit, delete inside the TUI)
 - One-key connect/disconnect with live status badge and uptime
-- Automatic `tun0` creation, SSH server `/32` bypass route, and `0.0.0.0/1` + `128.0.0.0/1` split default routes
+- Automatic `tunpilot0` creation, SSH server `/32` bypass route, and `0.0.0.0/1` + `128.0.0.0/1` split default routes
 - Live streaming log view for `ssh` and `badvpn-tun2socks`
 - Automatic route and interface cleanup on disconnect, quit, or `SIGINT`/`SIGTERM`
 
@@ -20,7 +20,7 @@ go build -o tunpilot .
 ./tunpilot
 ```
 
-Creating `tun0` and updating routes requires privileges. Either run with `sudo ./tunpilot` or configure passwordless `sudo` for `/usr/bin/ip`.
+Creating `tunpilot0` and updating routes requires privileges. Either run with `sudo ./tunpilot` or configure passwordless `sudo` for `/usr/bin/ip`.
 
 ## Keybindings
 | Key | Action |

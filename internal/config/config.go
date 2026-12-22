@@ -108,7 +108,7 @@ func Default() *Config {
 				SOCKSPort:           1080,
 				UDPGWPort:           7300,
 				UDPGWTransparentDNS: true,
-				TunDev:              "tun0",
+				TunDev:              "tunpilot0",
 				TunIP:               "10.0.0.1",
 				TunGW:               "10.0.0.2",
 			},

@@ -149,7 +149,7 @@ func (m *Model) openForm(editing bool, index int) {
 			"1080",
 			"7300",
 			"true",
-			"tun0",
+			"tunpilot0",
 			"10.0.0.1",
 			"10.0.0.2",
 		}
