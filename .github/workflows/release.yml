@@ -28,6 +28,10 @@ jobs:
           mkdir -p dist
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/tunpilot-linux-amd64 .
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/tunpilot-linux-arm64 .
+          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/tunpilot-darwin-amd64 .
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/tunpilot-darwin-arm64 .
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/tunpilot-windows-amd64.exe .
+          CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/tunpilot-windows-arm64.exe .
           (cd dist && sha256sum tunpilot-* > SHA256SUMS.txt)
 
       - name: Create GitHub Release
@@ -40,4 +44,8 @@ jobs:
           files: |
             dist/tunpilot-linux-amd64
             dist/tunpilot-linux-arm64
+            dist/tunpilot-darwin-amd64
+            dist/tunpilot-darwin-arm64
+            dist/tunpilot-windows-amd64.exe
+            dist/tunpilot-windows-arm64.exe
             dist/SHA256SUMS.txt

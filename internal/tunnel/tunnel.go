@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/example/tunpilot/internal/config"
@@ -393,7 +392,7 @@ func (m *Manager) Connect(ctx context.Context, p config.Profile) error {
 	tun2Args := BuildTun2SocksArgs(p)
 	m.logf("Starting badvpn-tun2socks...")
 	tun2Cmd := exec.Command("badvpn-tun2socks", tun2Args...)
-	tun2Cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	setProcessGroup(tun2Cmd)
 	tun2Stdout, _ := tun2Cmd.StdoutPipe()
 	tun2Stderr, _ := tun2Cmd.StderrPipe()
 	if err := tun2Cmd.Start(); err != nil {
@@ -439,38 +438,6 @@ func (m *Manager) Connect(ctx context.Context, p config.Profile) error {
 	}()
 
 	return nil
-}
-
-func stopProcess(cmd *exec.Cmd) {
-	if cmd == nil || cmd.Process == nil {
-		return
-	}
-	pid := cmd.Process.Pid
-	// Try signaling the process group first (for badvpn-tun2socks); fall back to the direct process.
-	if cmd.SysProcAttr != nil && cmd.SysProcAttr.Setpgid {
-		if err := syscall.Kill(-pid, syscall.SIGTERM); err != nil {
-			_ = cmd.Process.Signal(syscall.SIGTERM)
-		}
-	} else {
-		_ = cmd.Process.Signal(syscall.SIGTERM)
-	}
-	done := make(chan struct{})
-	go func() {
-		_, _ = cmd.Process.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(1500 * time.Millisecond):
-		if cmd.SysProcAttr != nil && cmd.SysProcAttr.Setpgid {
-			if err := syscall.Kill(-pid, syscall.SIGKILL); err != nil {
-				_ = cmd.Process.Kill()
-			}
-		} else {
-			_ = cmd.Process.Kill()
-		}
-		<-done
-	}
 }
 
 func (m *Manager) cleanup() error {
