@@ -54,7 +54,7 @@ jobs:
           git clone --depth 1 https://github.com/ambrop72/badvpn.git /tmp/badvpn
           mkdir -p /tmp/badvpn/build internal/tunnel/assets
           cd /tmp/badvpn/build
-          cmake .. -DCMAKE_BUILD_TYPE=Release -DBUILD_NOTHING_BY_DEFAULT=1 -DBUILD_TUN2SOCKS=1
+          cmake .. -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_BUILD_TYPE=Release -DBUILD_NOTHING_BY_DEFAULT=1 -DBUILD_TUN2SOCKS=1
           cmake --build . --target badvpn-tun2socks -j
           cp tun2socks/badvpn-tun2socks "$GITHUB_WORKSPACE/internal/tunnel/assets/badvpn-tun2socks"
 
@@ -65,7 +65,7 @@ jobs:
           git clone --depth 1 https://github.com/ambrop72/badvpn.git /tmp/badvpn
           mkdir -p /tmp/badvpn/build internal/tunnel/assets
           cd /tmp/badvpn/build
-          cmake .. -DCMAKE_BUILD_TYPE=Release -DBUILD_NOTHING_BY_DEFAULT=1 -DBUILD_TUN2SOCKS=1
+          cmake .. -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_BUILD_TYPE=Release -DBUILD_NOTHING_BY_DEFAULT=1 -DBUILD_TUN2SOCKS=1
           cmake --build . --target badvpn-tun2socks --config Release
           find . -name "badvpn-tun2socks.exe" -exec cp {} "$GITHUB_WORKSPACE/internal/tunnel/assets/badvpn-tun2socks.exe" \;
           test -f "$GITHUB_WORKSPACE/internal/tunnel/assets/badvpn-tun2socks.exe"
