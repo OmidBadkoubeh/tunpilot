@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -175,27 +174,6 @@ func BuildTun2SocksArgs(p config.Profile) []string {
 	return args
 }
 
-func privCmd(ctx context.Context, name string, args ...string) *exec.Cmd {
-	if os.Geteuid() == 0 {
-		return exec.CommandContext(ctx, name, args...)
-	}
-	full := append([]string{"-n", name}, args...)
-	return exec.CommandContext(ctx, "sudo", full...)
-}
-
-func runPriv(ctx context.Context, name string, args ...string) error {
-	cmd := privCmd(ctx, name, args...)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		msg := strings.TrimSpace(string(out))
-		if msg != "" {
-			return fmt.Errorf("%s %s failed: %w (%s)", name, strings.Join(args, " "), err, msg)
-		}
-		return fmt.Errorf("%s %s failed: %w", name, strings.Join(args, " "), err)
-	}
-	return nil
-}
-
 func (m *Manager) streamOutput(prefix string, r io.Reader) {
 	sc := bufio.NewScanner(r)
 	for sc.Scan() {
@@ -281,18 +259,14 @@ func (m *Manager) Connect(ctx context.Context, p config.Profile) error {
 	}
 
 	// Verify required binaries.
-	for _, bin := range []string{"ssh", "ip", "badvpn-tun2socks"} {
+	for _, bin := range requiredBinaries() {
 		if _, err := exec.LookPath(bin); err != nil {
 			return fail(fmt.Errorf("required binary %q not found in PATH", bin))
 		}
 	}
 
 	// 1. Detect default gateway.
-	routeOut, err := exec.CommandContext(ctx, "ip", "route", "show", "default").Output()
-	if err != nil {
-		return fail(fmt.Errorf("failed to read default route: %w", err))
-	}
-	gw, dev, err := ParseDefaultRoute(string(routeOut))
+	gw, dev, err := getDefaultRoute(ctx)
 	if err != nil {
 		return fail(err)
 	}
@@ -346,31 +320,17 @@ func (m *Manager) Connect(ctx context.Context, p config.Profile) error {
 	m.logf("SOCKS5 proxy ready on %s", socksAddr)
 
 	// 5. Setup tun device and routes.
-	m.logf("Creating TUN device %s (%s/24)...", p.TunDev, p.TunIP)
-	// Remove stale device if present.
-	_ = runPriv(ctx, "ip", "link", "delete", p.TunDev)
-
-	tuntapArgs := []string{"tuntap", "add", "dev", p.TunDev, "mode", "tun"}
-	if os.Geteuid() != 0 {
-		tuntapArgs = append(tuntapArgs, "user", strconv.Itoa(os.Getuid()))
-	}
-	if err := runPriv(ctx, "ip", tuntapArgs...); err != nil {
+	m.logf("Configuring TUN device %s (%s/24)...", p.TunDev, p.TunIP)
+	if err := setupTunDevice(ctx, p.TunDev, p.TunIP); err != nil {
 		return fail(err)
 	}
 	m.mu.Lock()
 	m.tunCreated = true
 	m.mu.Unlock()
 
-	if err := runPriv(ctx, "ip", "addr", "add", p.TunIP+"/24", "dev", p.TunDev); err != nil {
-		return fail(err)
-	}
-	if err := runPriv(ctx, "ip", "link", "set", "dev", p.TunDev, "up"); err != nil {
-		return fail(err)
-	}
-
 	// Exclude SSH server IP via original default gateway first.
 	bypassRoute := fmt.Sprintf("%s/32", sshIP)
-	if err := runPriv(ctx, "ip", "route", "replace", bypassRoute, "via", gw, "dev", dev); err != nil {
+	if err := replaceRoute(ctx, bypassRoute, gw, dev); err != nil {
 		return fail(err)
 	}
 	m.mu.Lock()
@@ -379,7 +339,7 @@ func (m *Manager) Connect(ctx context.Context, p config.Profile) error {
 	m.logf("Added bypass route: %s via %s dev %s", bypassRoute, gw, dev)
 
 	for _, cidr := range []string{"0.0.0.0/1", "128.0.0.0/1"} {
-		if err := runPriv(ctx, "ip", "route", "replace", cidr, "via", p.TunGW, "dev", p.TunDev); err != nil {
+		if err := replaceRoute(ctx, cidr, p.TunGW, p.TunDev); err != nil {
 			return fail(err)
 		}
 		m.mu.Lock()
@@ -467,10 +427,10 @@ func (m *Manager) cleanup() error {
 
 	// Remove routes in reverse order.
 	for i := len(routes) - 1; i >= 0; i-- {
-		_ = runPriv(ctx, "ip", "route", "del", routes[i])
+		deleteRoute(ctx, routes[i])
 	}
 	if tunCreated && tunDev != "" {
-		_ = runPriv(ctx, "ip", "link", "delete", tunDev)
+		deleteTunDevice(ctx, tunDev)
 	}
 	return nil
 }
