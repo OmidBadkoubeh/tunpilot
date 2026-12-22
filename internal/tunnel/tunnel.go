@@ -258,11 +258,15 @@ func (m *Manager) Connect(ctx context.Context, p config.Profile) error {
 		return err
 	}
 
-	// Verify required binaries.
+	// Verify required binaries and resolve badvpn-tun2socks (embedded or PATH).
 	for _, bin := range requiredBinaries() {
 		if _, err := exec.LookPath(bin); err != nil {
 			return fail(fmt.Errorf("required binary %q not found in PATH", bin))
 		}
+	}
+	tun2Path, err := resolveTun2Socks()
+	if err != nil {
+		return fail(err)
 	}
 
 	// 1. Detect default gateway.
@@ -350,8 +354,8 @@ func (m *Manager) Connect(ctx context.Context, p config.Profile) error {
 
 	// 6. Start badvpn-tun2socks.
 	tun2Args := BuildTun2SocksArgs(p)
-	m.logf("Starting badvpn-tun2socks...")
-	tun2Cmd := exec.Command("badvpn-tun2socks", tun2Args...)
+	m.logf("Starting badvpn-tun2socks (%s)...", tun2Path)
+	tun2Cmd := exec.Command(tun2Path, tun2Args...)
 	setProcessGroup(tun2Cmd)
 	tun2Stdout, _ := tun2Cmd.StdoutPipe()
 	tun2Stderr, _ := tun2Cmd.StderrPipe()

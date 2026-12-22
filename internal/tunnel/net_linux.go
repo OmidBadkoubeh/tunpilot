@@ -16,8 +16,8 @@ import (
 
 func requiredBinaries() []string {
 	// On Linux, netlink handles routing and TUN directly when running as root.
-	// Only ssh and badvpn-tun2socks are required external binaries.
-	return []string{"ssh", "badvpn-tun2socks"}
+	// badvpn-tun2socks is resolved separately via resolveTun2Socks (embedded or PATH).
+	return []string{"ssh"}
 }
 
 func getDefaultRoute(ctx context.Context) (gw, dev string, err error) {

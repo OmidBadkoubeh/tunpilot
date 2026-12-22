@@ -1,4 +1,5 @@
 tunpilot
 dist/
+internal/tunnel/assets/
 *.log
 .DS_Store

@@ -10,8 +10,9 @@ import (
 )
 
 func requiredBinaries() []string {
-	// macOS ships with built-in route and ifconfig; only ssh and badvpn-tun2socks are external.
-	return []string{"ssh", "badvpn-tun2socks"}
+	// macOS ships with built-in route and ifconfig.
+	// badvpn-tun2socks is resolved separately via resolveTun2Socks (embedded or PATH).
+	return []string{"ssh"}
 }
 
 func getDefaultRoute(ctx context.Context) (gw, dev string, err error) {

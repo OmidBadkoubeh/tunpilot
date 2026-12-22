@@ -11,8 +11,9 @@ import (
 )
 
 func requiredBinaries() []string {
-	// Windows ships with built-in route.exe and netsh.exe; only ssh and badvpn-tun2socks are external.
-	return []string{"ssh", "badvpn-tun2socks"}
+	// Windows ships with built-in route.exe and netsh.exe.
+	// badvpn-tun2socks is resolved separately via resolveTun2Socks (embedded or PATH).
+	return []string{"ssh"}
 }
 
 func getDefaultRoute(ctx context.Context) (gw, dev string, err error) {
