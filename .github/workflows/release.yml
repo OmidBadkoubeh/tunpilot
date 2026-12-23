@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   build:
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -22,13 +23,9 @@ jobs:
             goos: linux
             goarch: arm64
             ext: ""
-          - os: macos-latest
+          - os: macos-15
             goos: darwin
-            goarch: arm64
-            ext: ""
-          - os: macos-13
-            goos: darwin
-            goarch: amd64
+            goarch: universal
             ext: ""
           - os: windows-latest
             goos: windows
@@ -48,8 +45,8 @@ jobs:
       - name: Run tests
         run: go test -v ./...
 
-      - name: Build badvpn-tun2socks (Unix)
-        if: matrix.goos != 'windows'
+      - name: Build badvpn-tun2socks (Linux)
+        if: matrix.goos == 'linux'
         run: |
           git clone --depth 1 https://github.com/ambrop72/badvpn.git /tmp/badvpn
           mkdir -p /tmp/badvpn/build internal/tunnel/assets
@@ -57,6 +54,31 @@ jobs:
           cmake .. -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_BUILD_TYPE=Release -DBUILD_NOTHING_BY_DEFAULT=1 -DBUILD_TUN2SOCKS=1
           cmake --build . --target badvpn-tun2socks -j
           cp tun2socks/badvpn-tun2socks "$GITHUB_WORKSPACE/internal/tunnel/assets/badvpn-tun2socks"
+
+      - name: Build and embed badvpn-tun2socks (macOS arm64 & amd64)
+        if: matrix.goos == 'darwin'
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+          GOOS: darwin
+        run: |
+          git clone --depth 1 https://github.com/ambrop72/badvpn.git /tmp/badvpn
+          mkdir -p internal/tunnel/assets dist
+          for pair in "arm64:arm64" "amd64:x86_64"; do
+            goarch="${pair%%:*}"
+            osx_arch="${pair##*:}"
+            build_dir="/tmp/badvpn/build-${osx_arch}"
+            mkdir -p "$build_dir"
+            cmake -S /tmp/badvpn -B "$build_dir" \
+              -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_OSX_ARCHITECTURES="${osx_arch}" \
+              -DBUILD_NOTHING_BY_DEFAULT=1 \
+              -DBUILD_TUN2SOCKS=1
+            cmake --build "$build_dir" --target badvpn-tun2socks -j
+            cp "$build_dir/tun2socks/badvpn-tun2socks" "$GITHUB_WORKSPACE/internal/tunnel/assets/badvpn-tun2socks"
+            GOARCH="$goarch" go build -tags embed_badvpn -trimpath -ldflags="-s -w" -o "dist/tunpilot-darwin-${goarch}" .
+          done
 
       - name: Build badvpn-tun2socks (Windows)
         if: matrix.goos == 'windows'
@@ -71,6 +93,7 @@ jobs:
           test -f "$GITHUB_WORKSPACE/internal/tunnel/assets/badvpn-tun2socks.exe"
 
       - name: Build tunpilot with embedded badvpn-tun2socks
+        if: matrix.goos != 'darwin'
         shell: bash
         env:
           CGO_ENABLED: "0"
@@ -84,7 +107,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: tunpilot-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: dist/tunpilot-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}
+          path: dist/tunpilot-*
 
   release:
     needs: build
