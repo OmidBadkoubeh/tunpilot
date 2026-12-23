@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-labelledby="title">
+  <title id="title">tunpilot icon</title>
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#1E293B"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#06B6D4"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded dark terminal badge -->
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bg)" stroke="#334155" stroke-width="2.5"/>
+
+  <!-- Outer tunnel rings -->
+  <path d="M 28 84 A 36 36 0 0 1 100 84" fill="none" stroke="url(#accent)" stroke-width="7" stroke-linecap="round"/>
+  <path d="M 40 84 A 24 24 0 0 1 88 84" fill="none" stroke="#38BDF8" stroke-width="4.5" stroke-linecap="round" opacity="0.55"/>
+
+  <!-- Pilot chevron / route arrow emerging from the tunnel -->
+  <path d="M 64 46 L 80 78 L 64 70 L 48 78 Z" fill="url(#accent)"/>
+
+  <!-- Baseline track -->
+  <line x1="28" y1="94" x2="100" y2="94" stroke="#475569" stroke-width="4" stroke-linecap="round"/>
+  <line x1="46" y1="94" x2="82" y2="94" stroke="url(#accent)" stroke-width="4" stroke-linecap="round"/>
+</svg>
