@@ -4,6 +4,7 @@ package tunnel
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -34,27 +35,35 @@ func getDefaultRoute(ctx context.Context) (gw, dev string, err error) {
 	return gw, dev, nil
 }
 
-func setupTunDevice(ctx context.Context, tunDev, tunIP string) error {
-	out, err := exec.CommandContext(ctx, "ifconfig", tunDev, tunIP, tunIP, "netmask", "255.255.255.0", "up").CombinedOutput()
+func (m *Manager) setupTunDevice(ctx context.Context, tunDev, tunIP string) error {
+	out, err := m.runPrivileged(ctx, "ifconfig", tunDev, tunIP, tunIP, "netmask", "255.255.255.0", "up")
 	if err != nil {
+		if errors.Is(err, ErrPasswordCancelled) {
+			return err
+		}
 		return fmt.Errorf("ifconfig %s failed: %w (%s)", tunDev, err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
 
-func deleteTunDevice(_ context.Context, _ string) {
+func (m *Manager) deleteTunDevice(_ context.Context, _ string) {
 	// macOS utun devices are automatically removed when the owning process exits.
 }
 
-func replaceRoute(ctx context.Context, cidr, gw, _ string) error {
-	_ = exec.CommandContext(ctx, "route", "-n", "delete", "-net", cidr).Run()
-	out, err := exec.CommandContext(ctx, "route", "-n", "add", "-net", cidr, gw).CombinedOutput()
+func (m *Manager) replaceRoute(ctx context.Context, cidr, gw, _ string) error {
+	if _, err := m.runPrivileged(ctx, "route", "-n", "delete", "-net", cidr); errors.Is(err, ErrPasswordCancelled) {
+		return err
+	}
+	out, err := m.runPrivileged(ctx, "route", "-n", "add", "-net", cidr, gw)
 	if err != nil {
+		if errors.Is(err, ErrPasswordCancelled) {
+			return err
+		}
 		return fmt.Errorf("route add %s via %s failed: %w (%s)", cidr, gw, err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
 
-func deleteRoute(ctx context.Context, cidr string) {
-	_ = exec.CommandContext(ctx, "route", "-n", "delete", "-net", cidr).Run()
+func (m *Manager) deleteRoute(ctx context.Context, cidr string) {
+	_, _ = m.runPrivileged(ctx, "route", "-n", "delete", "-net", cidr)
 }

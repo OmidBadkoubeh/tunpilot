@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -39,22 +40,32 @@ type Manager struct {
 	defaultGW    string
 	defaultDev   string
 	sshIP        string
-	tunCreated   bool
-	routesAdded  []string
-	logCh        chan string
+	tunCreated     bool
+	routesAdded    []string
+	dnsMode        string
+	origResolvConf []byte
+	logCh          chan string
+	passwordCh   chan PasswordRequest
+	sudoPassword string
 	cancelWatch  context.CancelFunc
 	disconnectCh chan struct{}
 }
 
 func NewManager() *Manager {
 	return &Manager{
-		status: StatusDisconnected,
-		logCh:  make(chan string, 256),
+		status:     StatusDisconnected,
+		logCh:      make(chan string, 256),
+		passwordCh: make(chan PasswordRequest, 1),
 	}
 }
 
 func (m *Manager) Logs() <-chan string {
 	return m.logCh
+}
+
+// PasswordRequests returns the channel on which SSH password/passphrase prompts arrive.
+func (m *Manager) PasswordRequests() <-chan PasswordRequest {
+	return m.passwordCh
 }
 
 func (m *Manager) Status() Status {
@@ -206,9 +217,12 @@ func resolveIPv4(ctx context.Context, host string) (string, error) {
 	return "", fmt.Errorf("no IP addresses found for %s", host)
 }
 
-func waitForTCP(ctx context.Context, addr string, timeout time.Duration, earlyExit <-chan error) error {
+func waitForTCP(ctx context.Context, addr string, timeout time.Duration, earlyExit <-chan error, pauseTimeout func() bool) error {
 	deadline := time.Now().Add(timeout)
 	for {
+		if pauseTimeout != nil && pauseTimeout() {
+			deadline = time.Now().Add(timeout)
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -248,6 +262,8 @@ func (m *Manager) Connect(ctx context.Context, p config.Profile) error {
 	m.lastErr = nil
 	m.routesAdded = nil
 	m.tunCreated = false
+	m.dnsMode = ""
+	m.origResolvConf = nil
 	m.disconnectCh = make(chan struct{})
 	m.mu.Unlock()
 
@@ -290,10 +306,24 @@ func (m *Manager) Connect(ctx context.Context, p config.Profile) error {
 	m.mu.Unlock()
 	m.logf("Resolved %s -> %s", p.SSHHost, sshIP)
 
-	// 3. Start SSH tunnel.
+	// 3. Start SSH tunnel with self-executable SSH_ASKPASS IPC.
+	exePath, err := os.Executable()
+	if err != nil {
+		return fail(fmt.Errorf("resolve executable path: %w", err))
+	}
+	askCtx, cancelAsk := context.WithCancel(ctx)
+	defer cancelAsk()
+
+	askSrv, err := newAskPassServer(askCtx, m.passwordCh, cancelAsk)
+	if err != nil {
+		return fail(err)
+	}
+	defer func() { _ = askSrv.Close() }()
+
 	sshArgs := BuildSSHArgs(p)
 	m.logf("Starting ssh -p %d %s@%s (SOCKS:%d UDPGW:%d)", p.SSHPort, p.SSHUser, p.SSHHost, p.SOCKSPort, p.UDPGWPort)
 	sshCmd := exec.Command("ssh", sshArgs...)
+	sshCmd.Env = append(os.Environ(), askSrv.Env(exePath)...)
 	sshStdout, _ := sshCmd.StdoutPipe()
 	sshStderr, _ := sshCmd.StderrPipe()
 	if err := sshCmd.Start(); err != nil {
@@ -318,14 +348,17 @@ func (m *Manager) Connect(ctx context.Context, p config.Profile) error {
 	// 4. Wait for SOCKS5 port.
 	socksAddr := fmt.Sprintf("127.0.0.1:%d", p.SOCKSPort)
 	m.logf("Waiting for SOCKS5 on %s...", socksAddr)
-	if err := waitForTCP(ctx, socksAddr, 20*time.Second, sshExit); err != nil {
+	if err := waitForTCP(askCtx, socksAddr, 20*time.Second, sshExit, askSrv.PromptActive); err != nil {
+		if askSrv.Cancelled() {
+			return fail(ErrPasswordCancelled)
+		}
 		return fail(err)
 	}
 	m.logf("SOCKS5 proxy ready on %s", socksAddr)
 
 	// 5. Setup tun device and routes.
 	m.logf("Configuring TUN device %s (%s/24)...", p.TunDev, p.TunIP)
-	if err := setupTunDevice(ctx, p.TunDev, p.TunIP); err != nil {
+	if err := m.setupTunDevice(ctx, p.TunDev, p.TunIP); err != nil {
 		return fail(err)
 	}
 	m.mu.Lock()
@@ -334,7 +367,7 @@ func (m *Manager) Connect(ctx context.Context, p config.Profile) error {
 
 	// Exclude SSH server IP via original default gateway first.
 	bypassRoute := fmt.Sprintf("%s/32", sshIP)
-	if err := replaceRoute(ctx, bypassRoute, gw, dev); err != nil {
+	if err := m.replaceRoute(ctx, bypassRoute, gw, dev); err != nil {
 		return fail(err)
 	}
 	m.mu.Lock()
@@ -343,7 +376,7 @@ func (m *Manager) Connect(ctx context.Context, p config.Profile) error {
 	m.logf("Added bypass route: %s via %s dev %s", bypassRoute, gw, dev)
 
 	for _, cidr := range []string{"0.0.0.0/1", "128.0.0.0/1"} {
-		if err := replaceRoute(ctx, cidr, p.TunGW, p.TunDev); err != nil {
+		if err := m.replaceRoute(ctx, cidr, p.TunGW, p.TunDev); err != nil {
 			return fail(err)
 		}
 		m.mu.Lock()
@@ -377,6 +410,14 @@ func (m *Manager) Connect(ctx context.Context, p config.Profile) error {
 	go func() {
 		tun2Exit <- tun2Cmd.Wait()
 	}()
+
+	// 7. Configure tunnel DNS to prevent local-router DNS leaks/poisoning.
+	if err := m.configureDNS(ctx, p.TunDev, p.UDPGWPort); err != nil {
+		if errors.Is(err, ErrPasswordCancelled) {
+			return fail(err)
+		}
+		m.logf("WARNING: failed to configure tunnel DNS: %v (DNS may leak to local network)", err)
+	}
 
 	watchCtx, cancelWatch := context.WithCancel(context.Background())
 	m.mu.Lock()
@@ -431,11 +472,13 @@ func (m *Manager) cleanup() error {
 
 	// Remove routes in reverse order.
 	for i := len(routes) - 1; i >= 0; i-- {
-		deleteRoute(ctx, routes[i])
+		m.deleteRoute(ctx, routes[i])
 	}
+	m.restoreDNS(ctx, tunDev)
 	if tunCreated && tunDev != "" {
-		deleteTunDevice(ctx, tunDev)
+		m.deleteTunDevice(ctx, tunDev)
 	}
+	m.clearSudoPassword()
 	return nil
 }
 

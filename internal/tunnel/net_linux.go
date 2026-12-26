@@ -4,6 +4,7 @@ package tunnel
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -40,7 +41,7 @@ func getDefaultRoute(ctx context.Context) (gw, dev string, err error) {
 	return ParseDefaultRoute(string(out))
 }
 
-func setupTunDevice(ctx context.Context, tunDev, tunIP string) error {
+func (m *Manager) setupTunDevice(ctx context.Context, tunDev, tunIP string) error {
 	if os.Geteuid() == 0 {
 		// Remove stale device if present.
 		if old, err := netlink.LinkByName(tunDev); err == nil {
@@ -70,18 +71,20 @@ func setupTunDevice(ctx context.Context, tunDev, tunIP string) error {
 		return nil
 	}
 
-	// Non-root fallback using passwordless sudo + ip.
-	_ = runSudoIP(ctx, "link", "delete", tunDev)
-	if err := runSudoIP(ctx, "tuntap", "add", "dev", tunDev, "mode", "tun", "user", strconv.Itoa(os.Getuid())); err != nil {
+	// Non-root fallback using sudo + ip (prompts for sudo password if needed).
+	if err := m.runSudoIP(ctx, "link", "delete", tunDev); errors.Is(err, ErrPasswordCancelled) {
 		return err
 	}
-	if err := runSudoIP(ctx, "addr", "add", tunIP+"/24", "dev", tunDev); err != nil {
+	if err := m.runSudoIP(ctx, "tuntap", "add", "dev", tunDev, "mode", "tun", "user", strconv.Itoa(os.Getuid())); err != nil {
 		return err
 	}
-	return runSudoIP(ctx, "link", "set", "dev", tunDev, "up")
+	if err := m.runSudoIP(ctx, "addr", "add", tunIP+"/24", "dev", tunDev); err != nil {
+		return err
+	}
+	return m.runSudoIP(ctx, "link", "set", "dev", tunDev, "up")
 }
 
-func deleteTunDevice(ctx context.Context, tunDev string) {
+func (m *Manager) deleteTunDevice(ctx context.Context, tunDev string) {
 	if tunDev == "" {
 		return
 	}
@@ -91,10 +94,10 @@ func deleteTunDevice(ctx context.Context, tunDev string) {
 		}
 		return
 	}
-	_ = runSudoIP(ctx, "link", "delete", tunDev)
+	_ = m.runSudoIP(ctx, "link", "delete", tunDev)
 }
 
-func replaceRoute(ctx context.Context, cidr, gw, dev string) error {
+func (m *Manager) replaceRoute(ctx context.Context, cidr, gw, dev string) error {
 	if os.Geteuid() == 0 {
 		_, dst, err := net.ParseCIDR(cidr)
 		if err != nil {
@@ -118,10 +121,10 @@ func replaceRoute(ctx context.Context, cidr, gw, dev string) error {
 		}
 		return nil
 	}
-	return runSudoIP(ctx, "route", "replace", cidr, "via", gw, "dev", dev)
+	return m.runSudoIP(ctx, "route", "replace", cidr, "via", gw, "dev", dev)
 }
 
-func deleteRoute(ctx context.Context, cidr string) {
+func (m *Manager) deleteRoute(ctx context.Context, cidr string) {
 	if os.Geteuid() == 0 {
 		_, dst, err := net.ParseCIDR(cidr)
 		if err != nil {
@@ -130,13 +133,15 @@ func deleteRoute(ctx context.Context, cidr string) {
 		_ = netlink.RouteDel(&netlink.Route{Dst: dst})
 		return
 	}
-	_ = runSudoIP(ctx, "route", "del", cidr)
+	_ = m.runSudoIP(ctx, "route", "del", cidr)
 }
 
-func runSudoIP(ctx context.Context, args ...string) error {
-	full := append([]string{"-n", "ip"}, args...)
-	out, err := exec.CommandContext(ctx, "sudo", full...).CombinedOutput()
+func (m *Manager) runSudoIP(ctx context.Context, args ...string) error {
+	out, err := m.runPrivileged(ctx, "ip", args...)
 	if err != nil {
+		if errors.Is(err, ErrPasswordCancelled) {
+			return err
+		}
 		msg := strings.TrimSpace(string(out))
 		if msg != "" {
 			return fmt.Errorf("ip %s failed: %w (%s)", strings.Join(args, " "), err, msg)

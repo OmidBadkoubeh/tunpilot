@@ -13,6 +13,13 @@ import (
 )
 
 func main() {
+	if tunnel.IsAskPassMode() {
+		if err := tunnel.RunAskPass(os.Args[1:], os.Stdout); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
+
 	cfg, err := config.Load()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "failed to load config: %v\n", err)

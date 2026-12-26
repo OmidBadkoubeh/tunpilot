@@ -31,22 +31,26 @@ func getDefaultRoute(ctx context.Context) (gw, dev string, err error) {
 	return "", "", fmt.Errorf("could not parse default gateway from route print output")
 }
 
-func setupTunDevice(ctx context.Context, tunDev, tunIP string) error {
+func (m *Manager) setupTunDevice(ctx context.Context, tunDev, tunIP string) error {
 	// On Windows, configure the existing TAP/TUN adapter address via built-in netsh.
 	cmd := exec.CommandContext(ctx, "netsh", "interface", "ip", "set", "address",
 		fmt.Sprintf("name=%s", tunDev), "static", tunIP, "255.255.255.0")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("netsh set address on %s failed: %w (%s)", tunDev, err, strings.TrimSpace(string(out)))
+		msg := strings.TrimSpace(string(out))
+		if strings.Contains(strings.ToLower(msg), "requires elevation") {
+			return fmt.Errorf("netsh requires Administrator privileges: run tunpilot as Administrator (%s)", msg)
+		}
+		return fmt.Errorf("netsh set address on %s failed: %w (%s)", tunDev, err, msg)
 	}
 	return nil
 }
 
-func deleteTunDevice(_ context.Context, _ string) {
+func (m *Manager) deleteTunDevice(_ context.Context, _ string) {
 	// Windows TAP/TUN adapters are managed by their driver and should not be deleted here.
 }
 
-func replaceRoute(ctx context.Context, cidr, gw, _ string) error {
+func (m *Manager) replaceRoute(ctx context.Context, cidr, gw, _ string) error {
 	_, ipNet, err := net.ParseCIDR(cidr)
 	if err != nil {
 		return fmt.Errorf("invalid route CIDR %q: %w", cidr, err)
@@ -55,12 +59,16 @@ func replaceRoute(ctx context.Context, cidr, gw, _ string) error {
 	_ = exec.CommandContext(ctx, "route", "delete", ipNet.IP.String(), "mask", mask).Run()
 	out, err := exec.CommandContext(ctx, "route", "add", ipNet.IP.String(), "mask", mask, gw).CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("route add %s via %s failed: %w (%s)", cidr, gw, err, strings.TrimSpace(string(out)))
+		msg := strings.TrimSpace(string(out))
+		if strings.Contains(strings.ToLower(msg), "requires elevation") {
+			return fmt.Errorf("route requires Administrator privileges: run tunpilot as Administrator (%s)", msg)
+		}
+		return fmt.Errorf("route add %s via %s failed: %w (%s)", cidr, gw, err, msg)
 	}
 	return nil
 }
 
-func deleteRoute(ctx context.Context, cidr string) {
+func (m *Manager) deleteRoute(ctx context.Context, cidr string) {
 	_, ipNet, err := net.ParseCIDR(cidr)
 	if err != nil {
 		return

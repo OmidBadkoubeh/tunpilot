@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -19,6 +20,7 @@ const (
 	modeList viewMode = iota
 	modeForm
 	modeConfirmDelete
+	modePassword
 )
 
 const maxLogs = 200
@@ -45,6 +47,7 @@ var (
 )
 
 type logMsg string
+type passwordReqMsg tunnel.PasswordRequest
 type tickMsg time.Time
 type connectDoneMsg struct{ err error }
 type disconnectDoneMsg struct{ err error }
@@ -79,6 +82,10 @@ type Model struct {
 	formField   int
 	formValues  []string
 	formErr     string
+
+	// Password prompt state
+	passwordReq   *tunnel.PasswordRequest
+	passwordInput string
 }
 
 func NewModel(cfg *config.Config, mgr *tunnel.Manager) Model {
@@ -100,6 +107,16 @@ func waitForLog(ch <-chan string) tea.Cmd {
 	}
 }
 
+func waitForPassword(ch <-chan tunnel.PasswordRequest) tea.Cmd {
+	return func() tea.Msg {
+		req, ok := <-ch
+		if !ok {
+			return nil
+		}
+		return passwordReqMsg(req)
+	}
+}
+
 func tickCmd() tea.Cmd {
 	return tea.Tick(time.Second, func(t time.Time) tea.Msg {
 		return tickMsg(t)
@@ -107,7 +124,7 @@ func tickCmd() tea.Cmd {
 }
 
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(waitForLog(m.mgr.Logs()), tickCmd())
+	return tea.Batch(waitForLog(m.mgr.Logs()), waitForPassword(m.mgr.PasswordRequests()), tickCmd())
 }
 
 func (m *Model) appendLog(line string) {
@@ -204,16 +221,30 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.appendLog(string(msg))
 		return m, waitForLog(m.mgr.Logs())
 
+	case passwordReqMsg:
+		req := tunnel.PasswordRequest(msg)
+		m.passwordReq = &req
+		m.passwordInput = ""
+		m.mode = modePassword
+		return m, nil
+
 	case tickMsg:
 		return m, tickCmd()
 
 	case connectDoneMsg:
+		var cmd tea.Cmd
+		if m.mode == modePassword {
+			m.passwordReq = nil
+			m.passwordInput = ""
+			m.mode = modeList
+			cmd = waitForPassword(m.mgr.PasswordRequests())
+		}
 		if msg.err != nil {
 			m.statusMsg = msg.err.Error()
 		} else {
 			m.statusMsg = ""
 		}
-		return m, nil
+		return m, cmd
 
 	case disconnectDoneMsg:
 		if msg.err != nil {
@@ -225,6 +256,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyMsg:
 		if msg.String() == "ctrl+c" {
+			m.cancelPasswordPrompt()
 			_ = m.mgr.Disconnect()
 			return m, tea.Quit
 		}
@@ -233,6 +265,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateForm(msg)
 		case modeConfirmDelete:
 			return m.updateConfirmDelete(msg)
+		case modePassword:
+			return m.updatePassword(msg)
 		default:
 			return m.updateList(msg)
 		}
@@ -377,6 +411,58 @@ func (m Model) updateConfirmDelete(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m *Model) cancelPasswordPrompt() {
+	if m.passwordReq != nil {
+		select {
+		case m.passwordReq.Resp <- tunnel.PasswordResponse{Cancelled: true}:
+		default:
+		}
+		m.passwordReq = nil
+	}
+	m.passwordInput = ""
+}
+
+func (m Model) updatePassword(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc":
+		m.cancelPasswordPrompt()
+		m.mode = modeList
+		m.statusMsg = "Connection cancelled"
+		return m, waitForPassword(m.mgr.PasswordRequests())
+
+	case "enter":
+		if m.passwordReq != nil {
+			select {
+			case m.passwordReq.Resp <- tunnel.PasswordResponse{Password: m.passwordInput}:
+			default:
+			}
+			m.passwordReq = nil
+		}
+		m.passwordInput = ""
+		m.mode = modeList
+		return m, waitForPassword(m.mgr.PasswordRequests())
+
+	case "backspace":
+		if len(m.passwordInput) > 0 {
+			r := []rune(m.passwordInput)
+			m.passwordInput = string(r[:len(r)-1])
+		}
+		return m, nil
+
+	case "ctrl+u":
+		m.passwordInput = ""
+		return m, nil
+
+	default:
+		if msg.Type == tea.KeyRunes {
+			m.passwordInput += string(msg.Runes)
+		} else if msg.Type == tea.KeySpace {
+			m.passwordInput += " "
+		}
+	}
+	return m, nil
+}
+
 func (m Model) renderStatusBadge() string {
 	status := m.mgr.Status()
 	switch status {
@@ -405,6 +491,11 @@ func (m Model) View() string {
 
 	if m.mode == modeForm {
 		b.WriteString(m.viewForm(contentWidth))
+		return b.String()
+	}
+
+	if m.mode == modePassword {
+		b.WriteString(m.viewPassword(contentWidth))
 		return b.String()
 	}
 
@@ -498,5 +589,19 @@ func (m Model) viewForm(width int) string {
 		buf.WriteString("\n" + errStyle.Render("Error: "+m.formErr) + "\n")
 	}
 	buf.WriteString("\n" + dimStyle.Render("tab/↑/↓ move • enter save • ctrl+u clear field • esc cancel"))
+	return panelStyle.Width(width).Render(buf.String()) + "\n"
+}
+
+func (m Model) viewPassword(width int) string {
+	prompt := "Password:"
+	if m.passwordReq != nil && strings.TrimSpace(m.passwordReq.Prompt) != "" {
+		prompt = m.passwordReq.Prompt
+	}
+	masked := strings.Repeat("*", utf8.RuneCountInString(m.passwordInput))
+	var buf strings.Builder
+	buf.WriteString(panelTitleStyle.Render("Password Required") + "\n\n")
+	buf.WriteString(prompt + "\n")
+	buf.WriteString(activeFieldStyle.Render("> "+masked+"█") + "\n\n")
+	buf.WriteString(dimStyle.Render("enter submit • ctrl+u clear • esc cancel"))
 	return panelStyle.Width(width).Render(buf.String()) + "\n"
 }
